@@ -1,0 +1,81 @@
+# Macro pour intel 
+## C.REGNIER Octobre 2009
+# Compilo
+F90=mpif90
+COMPILEPT=$(F90) -cpp
+COMPILE=mpif90
+F90PT=mpif90 -cpp
+#-Qoption,fpp 
+## Debug
+DEBUG=-g -traceback
+## FLAGS
+OPEN_MP=-fopenmp
+#FLAGS=-O2 -check bounds -ftrapuv -warn -convert big_endian   
+#FLAGS=-O3 -convert big_endian
+#FLAGS_MP=-O3 -convert big_endian $(OPEN_MP) 
+#FLAGS_MP=-O2 -check bounds -ftrapuv -warn -convert big_endian $(OPEN_MP) 
+
+#FFLAGS=-O0  -check bounds -ftrapuv -check uninit -check pointers -traceback -convert big_endian 
+#LD_FLAGS=-O0  -check bounds -ftrapuv -check uninit -check pointers -traceback -convert big_endian
+
+##FFLAGS=-O3 -convert big_endian 
+##LD_FLAGS=-O3 -convert big_endian
+
+FFLAGS=-O3  -check bounds -ftrapuv -check uninit -check pointers -fconvert=big-endian
+LD_FLAGS=-O3  -check bounds -ftrapuv -check uninit -check pointers -fconvert=big-endian
+
+FFLAGS=-O3 -fconvert=big-endian  -parallel #-std=f2008
+LD_FLAGS=-O3 -fconvert=big-endian -shared-intel -parallel # -static-intel 
+
+FFLAGS_MP=-O3 -fconvert=big-endian $(OPEN_MP) #-std=f2008 #-check bounds 
+LD_FLAGS_MP=-O3 -fconvert=big-endian $(OPEN_MP) #-shared-intel #-static-intel
+
+#LD_FLAGS=-O3 -convert big_endian 
+#LD_FLAGS_MP=-O2 -check bounds -ftrapuv -warn -convert big_endian -static-intel $(OPEN_MP)
+#LD_FLAGS=-O2 -check bounds -ftrapuv -warn -convert big_endian -static-intel
+#LD_FLAGS_MP=-O3 -convert big_endian -static-intel $(OPEN_MP)
+#
+#
+## ARCHIVE LIBRARY
+AR=ar -rv
+## NETCDF
+LIBNETCDF=netcdf
+NETCDF_INC=/softs/netcdf-fortran/4.6.1/include
+NETCDF_IN_C=/softs/netcdf-c/4.9.2/include
+NCDF_INC = ${NETCDF_INC}
+#NCDF_LIB = -L${NETCDF_LIB} -lnetcdff  -lnetcdf  #-L${HDF5_LIB} #-lhdf5_hl -lhdf5                                
+#NCDF_LIB = -L${NETCDF_LIB} -lnetcdf
+#NCDF_LIB = -L${NETCDF_LIB} -lnetcdff  -lnetcdf -lcurl -L${HDF5_LIB} #-lhdf5_hl -lhdf5INCLUDE_NC =  -I$(NCDF_INC)
+NCDF_LIB=/softs/netcdf-fortran/4.6.1/lib
+NCDF_LIB_C=/softs/netcdf-c/4.9.2/lib
+NETCDF_LIB = -L${NCDF_LIB} -lnetcdff -L${NCDF_LIB_C} -lnetcdf  #-L${HDF5_LIB} #-lhdf5_hl -lhdf5INCLUDE_NC =  -I$(NCDF_INC)
+LIB_NC=${NETCDF_LIB}/libnetcdf.a
+
+# MFT
+MFT_DIR=/home/cregnier/INSTALL
+MFT_INC=${MFT_DIR}/include
+MFT_LIB=${MFT_DIR}/lib
+LIB_MFT=libmft.a
+LIBMFT=mft
+##
+NCDF_INC=/softs/netcdf-fortran/4.6.1/include
+paramPath=${MFT_DIR}/param
+INCLUDE= -I${NCDF_INC} -I${MFT_INC}
+LIBRARY=-L$(MFT_LIB) -lmft $(NETCDF_LIB) -lgfortran
+##
+MAKE=gmake
+## Clé cpp
+#CPP_KEYS= -C -Dkey_cputime
+#CPP_KEYS= -Dkey_orca_r025
+#CONFIG=ORCA025
+#CPP_KEYS= -Dkey_orca_r12 -Dkey_debug -Dkey_orca12_T321
+CPP_KEYS_ARC=-Dkey_arctic_stereo -Dkey_inv_prof -Dkey_red_profil -Dkey_log #-Dkey_debuggeomlib # -Dkey_debug
+CPP_KEYS_ANT=-Dkey_ant_stereo -Dkey_inv_prof -Dkey_red_profil -Dkey_log #-Dkey_debuggeomlib # -Dkey_debug
+#
+#CPP_KEYS=-Dkey_orca_r12 -Dkey_inv_prof -Dkey_red_profil -Dkey_debug -Dkey_debuggeomlib -Dkey_arc
+#CPP_KEYS= -Dkey_orca_r12  -Dkey_cputime
+CONFIG=ORCA12
+MODELE=PSY4V3R1
+# nom du preprocesseur
+# CPP=/lib/cpp
+#

@@ -1,0 +1,25 @@
+&Liste_aice
+il_nbfile        = 16
+cl_conf        = 'GIOPS'
+cl_path        = '/kara/data1/cregnier/static/'
+cl_stats_dir   = '/kara/data1/cregnier/CLASS4_MERCATOR/GIOPS/Stats/'
+rl_seuil        = 0.2
+rl_seuil2        = 0.15
+il_echeance    = 10
+/
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231201_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231202_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231203_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231204_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231205_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231206_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231207_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231208_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231209_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231210_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231211_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231212_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231213_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231214_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231215_GIOPS_CONCEPTS_3.4_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GIOPS/data_CLASS4_GODAE/class4_20231216_GIOPS_CONCEPTS_3.4_aice.nc

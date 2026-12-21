@@ -1,0 +1,38 @@
+&Liste_aice
+il_nbfile        = 30
+cl_conf        = 'GLO12V5'
+cl_path        = '/kara/data1/cregnier/static/'
+cl_stats_dir   = '/kara/data1/cregnier/CLASS4_MERCATOR/GLO12V5/Stats/'
+rl_seuil        = 0.2
+rl_seuil2        = 0.15
+/
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240401_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240402_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240403_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240404_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240405_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240406_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240407_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240408_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240409_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240410_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240411_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240412_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240413_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240414_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240415_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240416_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240417_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240418_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240419_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240420_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240421_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240422_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240423_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240424_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240425_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240426_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240427_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240428_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240429_GLO12V5-150_orca12_aice.nc
+/sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V5-150/data_CLASS4_GODAE/class4_20240430_GLO12V5-150_orca12_aice.nc

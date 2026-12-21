@@ -1,0 +1,78 @@
+include /home/cregnier/Github/PCT_scores/src/make_intel_orca12_stereo.macro
+zone=ANT
+zone=ARC
+machine=lir
+# Rules
+.SUFFIXES:.F90 .F .f90 .mod
+.f90.o:
+	$(F90) $(INCLUDE) $(FFLAGS_MP) -c $< -o $@ $(CPP_KEYS_$(zone))
+.F90.o:
+	$(F90) $(INCLUDE) $(FFLAGS_MP) -c $< -o $@ $(CPP_KEYS_$(zone))
+#-------------------------------
+EXEDIR= ./bin/
+SRCDIR= .
+SRCDIR2=./module/
+OBJDIR= ./
+#--------------------------------
+OBJ = $(SRCDIR2)/table_boite.o \
+      $(SRCDIR2)/boite_bins.o \
+      $(SRCDIR2)/param_mod.o \
+      $(SRCDIR2)/Canvas.o \
+      ${SRCDIR2}/geomlibcha_arc.o
+
+all: $(EXEDIR)/Stats_CL4_aice_openmp_$(zone).exe $(EXEDIR)/Stats_CL4_aice_openmp_contable_$(zone).exe \
+	 $(EXEDIR)/Stats_CL4_aice_openmp_contable_time_$(zone).exe \
+	 $(EXEDIR)/Compute_seaice_stats_$(zone)_$(machine).exe
+time3: $(EXEDIR)/Compute_seaice_stats_$(zone)_$(machine)_leadtime.exe 
+
+$(EXEDIR)/compute_basic2D_stats_best.exe: ${SRCDIR4}/Compute_basic2D_stats_best.o
+	$(F90) -o $@  $(LD_FLAGS) $? $(LIBRARY)
+
+$(EXEDIR)/Compute_seaice_stats_$(zone)_$(machine).exe: $(OBJ) ${SRCDIR}/Compute_seaice_stats.o
+	$(F90) -o $@  $(LD_FLAGS_MP) $? $(LIBRARY)
+
+$(EXEDIR)/Compute_seaice_stats_$(zone)_$(machine)_leadtime.exe: $(OBJ) ${SRCDIR}/Compute_seaice_stats_leadtime.o
+	$(F90) -o $@  $(LD_FLAGS_MP) $? $(LIBRARY)
+
+$(EXEDIR)/compute_basic2D_stats.exe: ${SRCDIR4}/Compute_basic2D_stats.o
+	$(F90) -o $@  $(LD_FLAGS) $? $(LIBRARY)
+
+$(EXEDIR)/compute_meantime_hdct.exe: ${SRCDIR4}/Compute_meantimeseries_hdct.o
+	$(F90) -o $@  $(LD_FLAGS) $? $(LIBRARY)
+
+$(EXEDIR)/test_$(zone).exe: $(OBJ) $(SRCDIR)/test_read.o
+	$(F90) -o $@  $(LD_FLAGS_MP) $? $(LIBRARY) 
+
+$(EXEDIR)/Stats_CL4_aice_openmp_$(zone).exe: $(OBJ) $(SRCDIR)/Compute_stats_CL4_aice_omp.o
+	$(F90) -o $@  $(LD_FLAGS_MP) $? $(LIBRARY) 
+
+$(EXEDIR)/Stats_CL4_aice_openmp_contable_$(zone).exe: $(OBJ) $(SRCDIR)/Compute_stats_CL4_aice_omp_conttable.o
+	$(F90) -o $@  $(LD_FLAGS_MP) $? $(LIBRARY) 
+
+$(EXEDIR)/Stats_CL4_aice_openmp_contable_time_$(zone)_best_AMSR.exe: $(OBJ) $(SRCDIR)/Compute_stats_CL4_aice_omp_conttable_timeseries_best_AMSR.o
+	$(F90) -o $@  $(LD_FLAGS_MP) $? $(LIBRARY) 
+
+$(EXEDIR)/Stats_CL4_aice_openmp_contable_time_$(zone).exe: $(OBJ) $(SRCDIR)/Compute_stats_CL4_aice_omp_conttable_timeseries.o
+	$(F90) -o $@  $(LD_FLAGS_MP) $? $(LIBRARY) 
+
+$(EXEDIR)/Tracer_grid.exe: $(OBJ) $(SRCDIR)/Tracer_grid.o
+	$(F90) -o $@  $(LD_FLAGS) $? $(LIBRARY) 
+
+## Utilities
+cleanexe : 
+	rm $(EXEDIR)/*.exe
+clean :
+	rm -rf $(SRCDIR)*.mod
+	rm -rf $(SRCDIR)*.o   
+	rm -rf $(SRCDIR2)*.mod
+	rm -rf $(SRCDIR2)*.o   
+	rm -rf $(SRCDIR3)*.mod
+	rm -rf $(SRCDIR3)*.o   
+	rm -rf $(SRCDIR4)*.mod
+	rm -rf $(SRCDIR4)*.o   
+	rm -rf $(SRCDIR5)*.o   
+	rm -rf $(SRCDIR5)*.mod 
+	rm -rf $(SRCDIR6)*.o   
+	rm -rf $(SRCDIR6)*.mod   
+
+
