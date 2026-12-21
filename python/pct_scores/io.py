@@ -333,7 +333,7 @@ class RunConfig:
     date: str = ""
 
 
-def read_config(path, year=None, month=None, *, input_files=None, data_dir=None):
+def read_config(path, year=None, month=None, *, input_files=None, data_dir=None, allow_empty=False):
     parser = configparser.ConfigParser()
     if not parser.read(path):
         raise FileNotFoundError(path)
@@ -347,9 +347,11 @@ def read_config(path, year=None, month=None, *, input_files=None, data_dir=None)
             raise ValueError("Monthly discovery requires a year and month")
         stamp = f"{year:04d}{month:02d}"
         directory = Path(data_dir) if data_dir else Path(c["DIRDATA"])
+        if not directory.is_dir():
+            raise FileNotFoundError(f"CLASS4 data directory does not exist: {directory}")
         files = [Path(p) for p in sorted(glob.glob(str(directory /
                                                       f"class4_{stamp}*{model}*aice.nc")))]
-        if not files:
+        if not files and not allow_empty:
             raise FileNotFoundError(f"No CLASS4 files for {model} in {directory} for {stamp}")
     return RunConfig(files, model, Path(c["cl_dirmask"]), Path(c["cl_path"]),
                      c.getfloat("rl_seuil"), c.getfloat("rl_seuil2"),
