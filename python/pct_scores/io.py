@@ -31,7 +31,7 @@ def open_input(path):
         ds = Dataset(path, "r")
     else:
         try:
-            ds = netcdf_file(path, "r", mmap=False)
+            ds = netcdf_file(path, "r", mmap=True)
         except (TypeError, ValueError) as exc:
             raise OSError(f"{path}: install netCDF4 to read NetCDF4/HDF5 files") from exc
     try:
@@ -66,14 +66,15 @@ def var(ds, name):
     return ds.variables[name]
 
 
-def field(ds, name, dimensions):
+def field(ds, name, dimensions, *, selections=None):
     """Select first index along dimensions not requested, then transpose."""
     v = var(ds, name)
     dims = tuple(v.dimensions)
     if not all(d in dims for d in dimensions):
         raise ValueError(f"{name}: expected dimensions {dimensions}, found {dims}")
     keep = [d for d in dims if d in dimensions]
-    key = tuple(slice(None) if d in dimensions else 0 for d in dims)
+    selections = selections or {}
+    key = tuple(selections.get(d, slice(None)) if d in dimensions else 0 for d in dims)
     a = read(v, key)
     return a.transpose([keep.index(d) for d in dimensions])
 
@@ -85,12 +86,15 @@ class GridData:
     mask: np.ndarray
     x: np.ndarray | None = None
     y: np.ndarray | None = None
+    x_units: str | None = None
+    y_units: str | None = None
 
 
 def load_grid(path):
     with open_input(path) as ds:
         lon = var(ds, "longitude")
         dims = tuple(lon.dimensions)
+        del lon
         # A mask file may have a leading record dimension; the Fortran reader
         # expects two spatial dimensions. Detect x/y names if present.
         if "x" in dims and "y" in dims:
@@ -112,7 +116,10 @@ def load_grid(path):
                     values = field(ds, name, (d[axis],))
                     xy[name] = np.broadcast_to(values[None, :] if axis == 1
                                                 else values[:, None], longitude.shape)
-        return GridData(longitude, latitude, mask, xy.get("x"), xy.get("y"))
+                del v
+        return GridData(longitude, latitude, mask, xy.get("x"), xy.get("y"),
+                        attr(ds.variables["x"], "units") if "x" in xy else None,
+                        attr(ds.variables["y"], "units") if "y" in xy else None)
 
 
 def time_seconds(value, units, model, calendar="standard"):
@@ -140,12 +147,40 @@ def time_seconds(value, units, model, calendar="standard"):
     return (base - EPOCH).total_seconds() + float(value) * scale
 
 
-def date_label(seconds):
+def date_label(seconds, *, legacy_offset=True):
     # The source adds twelve hours when naming its output files.
-    return (EPOCH + timedelta(seconds=float(seconds) + 43200)).strftime("%Y-%m-%d")
+    return (EPOCH + timedelta(seconds=float(seconds) + (43200 if legacy_offset else 0))).strftime("%Y-%m-%d")
 
 
 ALIASES = {"fcst": ("fcst", "forecast"), "pers": ("pers", "persistence")}
+
+
+@dataclass
+class LeadAxis:
+    """The actual forecast offsets, if available, in addition to the lead count."""
+    length: int
+    values: np.ndarray | None = None
+    units: str | None = None
+
+    def subset(self, n):
+        if not 0 < n <= self.length:
+            raise ValueError(f"Requested {n} of {self.length} available leads")
+        return LeadAxis(n, None if self.values is None else self.values[:n], self.units)
+
+    def equivalent(self, other):
+        return (self.length == other.length and self.units == other.units and
+                ((self.values is None and other.values is None) or
+                 (self.values is not None and other.values is not None and
+                  np.array_equal(self.values, other.values))))
+
+
+@dataclass
+class Observations:
+    longitude: np.ndarray
+    latitude: np.ndarray
+    observation: np.ndarray
+    qc02: np.ndarray
+    qc07: np.ndarray
 
 
 @dataclass
@@ -160,47 +195,130 @@ class DailyData:
     leads: dict[str, np.ndarray]
 
 
-def load_daily(path, model, kinds, *, require_time=True):
-    with open_input(path) as ds:
-        dims = tuple(var(ds, "longitude").dimensions)
+class Class4Reader:
+    """Read CLASS4 metadata once and data in contiguous, bounded profile blocks.
+
+    Operational schema: numobs, numvars, numdeps, numfcsts. Read the actual
+    leadtime coordinate rather than guessing lead durations from the index.
+    """
+
+    def __init__(self, ds, model, kinds, *, require_time=True):
+        self.ds = ds
+        lon = var(ds, "longitude")
+        dims = tuple(lon.dimensions)
         if len(dims) != 1:
             raise ValueError("CLASS4 longitude must be a one-dimensional profile array")
-        profile = dims[0]
-        p = (profile,)
-        longitude, latitude, observation, best, qc02, qc07 = (
-            field(ds, name, p) for name in
-            ("longitude", "latitude", "observation", "best_estimate", "QC02", "QC07")
-        )
-        t = np.nan
-        if "obs_time" in ds.variables:
+        self.profile = dims[0]
+        self.nobs = lon.shape[0]
+        self.configuration = attr(ds, "configuration")
+        self.system = attr(ds, "system")
+        self.time = np.nan
+        if "obs_time" in ds.variables and self.nobs:
             tv = var(ds, "obs_time")
-            times = read(tv).ravel()
-            if times.size and np.isfinite(times[0]):
-                t = time_seconds(times[0], attr(tv, "units"), model,
-                                 attr(tv, "calendar", "standard"))
-        if require_time and not np.isfinite(t):
+            # Only the first observation time is used by the original workflow.
+            key = tuple(0 for _ in tv.dimensions)
+            value = float(read(tv, key))
+            if np.isfinite(value):
+                self.time = time_seconds(value, attr(tv, "units"), model,
+                                         attr(tv, "calendar", "standard"))
+        if require_time and not np.isfinite(self.time):
             raise ValueError("Missing or invalid first obs_time")
-        leads = {}
+
+        # Daily product validity is useful independently of inversion time.
+        stamp = attr(ds, "validity_time")
+        self.validity_time = np.nan
+        if stamp:
+            try:
+                self.validity_time = time_seconds(0, f"seconds since {stamp}", model)
+            except ValueError:
+                # The original time coordinate remains usable if optional
+                # metadata is nonstandard.
+                pass
+        self.names, self.lead_dims, self.axes = {}, {}, {}
         for kind in kinds:
             name = next((name for name in ALIASES[kind] if name in ds.variables), None)
             if name is None:
                 raise ValueError(f"Missing forecast/persistence variable; tried {ALIASES[kind]}")
             v = ds.variables[name]
             vd = tuple(v.dimensions)
-            named = [d for d in vd if d != profile and
+            if self.profile not in vd:
+                raise ValueError(f"{name}: no profile dimension {self.profile}")
+            coordinate = ds.variables.get("leadtime")
+            named = [d for d in vd if d != self.profile and
                      ("lead" in d.lower() or "echeance" in d.lower() or
-                      d.lower() in ("forecast", "forecast_period", "step", "z"))]
-            # Fortran indexes (1, lead, 1, profile); NetCDF reverses that order.
-            if len(named) == 1:
+                      d.lower() in ("numfcsts", "forecast", "forecast_period", "step", "z"))]
+            if coordinate is not None and len(coordinate.dimensions) == 1 and coordinate.dimensions[0] in vd and coordinate.dimensions[0] != self.profile:
+                ld = coordinate.dimensions[0]
+            elif len(named) == 1:
                 ld = named[0]
-            elif len(vd) == 4 and vd[-2] != profile:
+            elif len(vd) == 4 and vd[-2] != self.profile:
                 ld = vd[-2]
-            elif len(vd) == 2 and profile in vd:
-                ld = next(d for d in vd if d != profile)
+            elif len(vd) == 2:
+                ld = next(d for d in vd if d != self.profile)
             else:
                 raise ValueError(f"Cannot identify lead-time dimension in {name}: {vd}")
-            leads[kind] = field(ds, name, (ld, profile))
-        return DailyData(longitude, latitude, observation, best, qc02, qc07, t, leads)
+            self.names[kind], self.lead_dims[kind] = name, ld
+            length = v.shape[vd.index(ld)]
+            coordinate = next((ds.variables[n] for n in ("leadtime", ld)
+                               if n in ds.variables and ds.variables[n].dimensions == (ld,)), None)
+            values, units = None, None
+            if coordinate is not None:
+                values = read(coordinate)
+                if values.shape != (length,) or not np.isfinite(values).all():
+                    raise ValueError(f"{name}: invalid lead-time coordinate")
+                units = attr(coordinate, "units", attr(coordinate, "unit"))
+                if units is not None:
+                    units = str(units).strip().lower()
+                # Standardize known durations to hours without assuming
+                # a unit when the source has none.
+                factors = {"h": 1, "hour": 1, "hours": 1, "hr": 1, "hrs": 1,
+                           "d": 24, "day": 24, "days": 24,
+                           "s": 1/3600, "sec": 1/3600, "second": 1/3600,
+                           "seconds": 1/3600}
+                if units in factors:
+                    values = values * factors[units]
+                    units = "hours"
+            self.axes[kind] = LeadAxis(length, values, units)
+
+    def observations(self, block):
+        p = (self.profile,)
+        return Observations(*(field(self.ds, name, p,
+                                    selections={self.profile: block})
+                              for name in ("longitude", "latitude", "observation", "QC02", "QC07")))
+
+    def prediction(self, kind, block, nlead=None):
+        p = self.profile
+        if kind == "best":
+            return field(self.ds, "best_estimate", (p,), selections={p: block})[None, :]
+        ld = self.lead_dims[kind]
+        return field(self.ds, self.names[kind], (ld, p),
+                     selections={p: block, ld: slice(0, nlead)})
+
+    def blocks(self, chunk_size):
+        for start in range(0, self.nobs, chunk_size):
+            yield slice(start, min(start + chunk_size, self.nobs))
+
+    @property
+    def label_time(self):
+        # The file describes a specific forecast-valid day. Prefer its
+        # validity_time for filenames, falling back to the legacy +12h rule.
+        return self.validity_time if np.isfinite(self.validity_time) else self.time + 43200
+
+
+@contextmanager
+def open_class4(path, model, kinds, *, require_time=True):
+    with open_input(path) as ds:
+        yield Class4Reader(ds, model, kinds, require_time=require_time)
+
+
+def load_daily(path, model, kinds, *, require_time=True):
+    """Convenience whole-file reader for small datasets and external callers."""
+    with open_class4(path, model, kinds, require_time=require_time) as reader:
+        b = slice(None)
+        o = reader.observations(b)
+        return DailyData(o.longitude, o.latitude, o.observation,
+                         reader.prediction("best", b)[0], o.qc02, o.qc07, reader.time,
+                         {k: reader.prediction(k, b) for k in kinds})
 
 
 @dataclass
@@ -215,20 +333,27 @@ class RunConfig:
     date: str = ""
 
 
-def read_config(path, year, month):
+def read_config(path, year=None, month=None, *, input_files=None, data_dir=None):
     parser = configparser.ConfigParser()
     if not parser.read(path):
         raise FileNotFoundError(path)
     c = parser["PATH"]
     model = c["model"]
-    stamp = f"{year:04d}{month:02d}"
-    files = [Path(p) for p in sorted(glob.glob(str(Path(c["DIRDATA"]) /
-                                                  f"class4_{stamp}*{model}*aice.nc")))]
-    if not files:
-        raise FileNotFoundError(f"No CLASS4 files for {model} in {c['DIRDATA']} for {stamp}")
+    date = f"{year:04d}_{month:02d}" if year is not None and month is not None else ""
+    if input_files:
+        files = [Path(p) for p in input_files]
+    else:
+        if not date:
+            raise ValueError("Monthly discovery requires a year and month")
+        stamp = f"{year:04d}{month:02d}"
+        directory = Path(data_dir) if data_dir else Path(c["DIRDATA"])
+        files = [Path(p) for p in sorted(glob.glob(str(directory /
+                                                      f"class4_{stamp}*{model}*aice.nc")))]
+        if not files:
+            raise FileNotFoundError(f"No CLASS4 files for {model} in {directory} for {stamp}")
     return RunConfig(files, model, Path(c["cl_dirmask"]), Path(c["cl_path"]),
                      c.getfloat("rl_seuil"), c.getfloat("rl_seuil2"),
-                     c.getint("il_echeances", fallback=None), f"{year:04d}_{month:02d}")
+                     c.getint("il_echeances", fallback=None), date)
 
 
 def read_namelist(path):

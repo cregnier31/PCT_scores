@@ -22,10 +22,12 @@ classic-NetCDF tests the code can also run with SciPy's NetCDF3 backend.
 ### Monthly processing (recommended)
 
 Reuse the existing model configuration; no namelist generation is necessary.
-For example, for GLO12V4 in the Arctic for April 2024:
+For the operational GLO12V4 files in the CLASS4 GODAE OPER directory, use
+`aice/cfg/GLO12V4.cfg` (the root `cfg/GLO12V4.cfg` points to a different
+scratch directory). For example:
 
 ```bash
-pct-scores --config cfg/GLO12V4.cfg --year 2024 --month 4 \
+pct-scores --config aice/cfg/GLO12V4.cfg --year 2026 --month 11 \
   -z ARC -f both --workers 8
 ```
 
@@ -39,20 +41,39 @@ The config uses `DIRDATA` to discover
 `Stereopolar_ARC_msk.nc` or `Stereopolar_ANT_msk.nc`,
 `cl_path` for outputs, and the two thresholds.
 The standard ConfigParser resolves `%(model)s` interpolation.
-Adjust your existing config paths if your CLASS4 data have moved. You can
-override the grid and output location explicitly:
+Adjust your existing config paths if your CLASS4 data have moved, or
+override them with `--data-dir`, `--mask` and `--output-dir`.
+
+### Single-file validation
+
+Before running a whole month, try one operational file:
 
 ```bash
-pct-scores --config cfg/GLO12V4.cfg --year 2024 --month 4 \
-  -z ARC -f both --mask /path/to/Stereopolar_ARC_msk.nc \
-  --output-dir /path/to/results
+pct-scores --config aice/cfg/GLO12V4.cfg \
+  --input /sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V4/data_CLASS4_GODAE/OPER/class4_20261128_GLO12V4_orca12_aice.nc \
+  -z ARC -f both --mask /path/to/static/Stereopolar_ARC_msk.nc \
+  --output-dir ./stats_python --workers 8 --chunk-size 250000
 ```
 
-The nominal number of leads is read from the actual variables; a differing
+Set `--mask` to your actual static-grid location; omit it if the config
+path is correct. Repeat `--input` for an explicit list of files.
+
+The operational file header reports 3,998,264 observations and ten forecast
+leads. Data are read in profile blocks (250,000 by default, configurable
+with `--chunk-size`), and forecast/persistence predictions are read one
+kind at a time only for blocks having collocated samples. Monthly maps
+are accumulated directly and regional daily statistics need only small
+per-lead arrays. There is no need to load all forecasts and persistence
+values into memory at once.
+
+The number of leads is read from the actual variable dimensions; a differing
 configuration count produces a warning in the default mode. If needed, use
-`--nlead N` to select the first N leads. Changes in lead dimension from one
-file to the next are rejected (unless an explicit fixed subset is requested).
-The z coordinate is a **one-based lead index**, not presumed to be days.
+`--nlead N` to select the first N leads. Changes in the selected lead
+coordinates or their units from one file to the next are rejected.
+The output retains the one-based `z` index and copies the real
+`leadtime(z)` offset from the input coordinate; recognized duration units
+are normalized to hours. The ten values themselves are read from the file,
+not assumed to be 24-hour increments.
 
 ### Existing namelist
 
@@ -115,18 +136,27 @@ RMS values). It streams data to NetCDF rather than building a 4-D month in RAM.
 
 ## Inputs and outputs
 
-### Input schema inferred from Fortran
+### Confirmed operational input schema
 
-* Mask NetCDF: 2-D `longitude`, `latitude`; `mask` with optional leading
-  record/level dimension; optional `x` and `y`. Nonzero mask values other
+* Mask NetCDF: 2-D `longitude(y,x)`, `latitude(y,x)`,
+  `x(y,x)`, `y(y,x)` in km, and `mask(depth,y,x)`. The first
+  depth level is selected. The reported ARC grid is 379 × 559, ANT
+  is 632 × 664, with 43 depth levels in both. Nonzero mask values other
   than 9999 are ocean; the outer grid edges are excluded as in Canvas.
-* CLASS4: profile vectors `longitude`, `latitude` and `obs_time`;
-  `observation`, `best_estimate`, `QC02`, `QC07`; forecast `fcst` (or
-  `forecast`) and/or persistence `pers` (or `persistence`). Data at the
-  first index of non-profile, non-lead dimensions are selected, matching
-  Fortran's (1,1,profile) and (1,lead,1,profile) indexing. The actual
-  profile dimension is taken from longitude, and common named lead axes
-  or the reversed Fortran dimension position identify the lead axis.
+  Longitude and latitude are written in double precision, with the
+  optional projected coordinates and their input units retained.
+* Operational GLO12V4 CLASS4 dimensions: `numobs`, `numvars=1`,
+  `numdeps=1`, `numfcsts=10`. Profile vectors are
+  `longitude(numobs)`, `latitude(numobs)`, `obs_time(numobs)`.
+  `QC02` and `QC07` are short integers with fill value -99.
+  `observation(numobs,numvars,numdeps)` has fill 99999,
+  `best_estimate(numobs,numvars,numdeps)` has fill 9.96921e36,
+  and `forecast(numobs,numvars,numfcsts,numdeps)` and
+  `persistence(numobs,numvars,numfcsts,numdeps)` have the same model
+  fill value. The `leadtime(numfcsts)` coordinate has units Hours.
+  The reader handles the exact layout, reads the surface/first variable,
+  masks missing observations and model values, and also supports the
+  previous aliases `fcst` and `pers`.
 * The domain latitude range is [45, 90] for ARC; [-77, -55] for ANT, matching
   the Fortran. Both QC flags must be zero. In lead-time and legacy-daily modes,
   observations must also be strictly greater than `rl_seuil2` (typically
@@ -136,18 +166,33 @@ RMS values). It streams data to NetCDF rather than building a 4-D month in RAM.
 * Concentrations are assumed to be fractions in [0,1], not percentages.
   Missing, non-finite, negative and >1 concentrations are rejected on a
   pair-by-pair basis. Input time is converted to seconds since 1950-01-01
-  from standard CF metadata where present; without units, HYCOM is treated
+  from standard CF metadata where present (including the operational
+  `Seconds since 1950-01-01 00:00:00 utc`); without units, HYCOM is treated
   as days since that epoch and other models as seconds, as in the main Fortran.
+  The input `validity_time` global attribute is recorded separately from
+  inversion time. The input file has a float32 observation-time variable:
+  conversion to float64 does not restore precision already lost in the source.
+* The supplied header has `configuration="GIOPS"` even though the filename
+  is GLO12V4 and `system="GLO12_ng"`. The configured model remains authoritative
+  for processing and the first input configuration/system are recorded in
+  output metadata; a configuration mismatch emits a warning. The header also
+  describes AMSR3 in the observation long_name but AMSR2 in obs_type; this
+  metadata inconsistency should be checked with the producer.
 
 ### Main outputs
 
 Files are named like
 `Stats_contable_timeseries_ARC_2024-04-01_2024-04-30_seuil0.20_best.nc`,
-with suffixes `_fcst.nc` and/or `_pers.nc`. As in the original code,
-a 12-hour adjustment is used in filename date labels, not the time values.
-The first/last inputs define the dates. Grids are ordered (y,x) in Python
+with suffixes `_fcst.nc` and/or `_pers.nc`. When available,
+the daily `validity_time` attribute defines filename date labels; otherwise,
+the original first-observation +12-hour date convention is retained.
+The `time` coordinate still represents the first observation inversion time;
+`validity_time(time)` records product validity when available. The first/last
+inputs define the dates. Grids are ordered (y,x) in Python
 and NetCDF, lead grids (z,y,x), and lead time series (z,time), following
-the reversal of the Fortran array order. The exact MIOL output headers
+the reversal of the Fortran array order. The auxiliary `leadtime(z)` coordinate
+contains actual offsets in hours for the operational data (not inferred days).
+The exact MIOL output headers
 must still be checked with a real Fortran reference file.
 
 | Quantity | Formula |
@@ -222,13 +267,16 @@ From the repository root:
 PYTHONPATH=python python -m unittest discover -s python/tests -v
 ```
 
-Tests create synthetic classic-NetCDF CLASS4 and mask files. They cover
+Tests create synthetic classic-NetCDF CLASS4 and mask files, including the
+exact operational dimension names, data types, fill values and lead coordinate
+from the supplied headers. They cover
 each contingency category, missing predictions, lead independence, exact
 thresholds, zero errors, weighted regional metrics, ARC/ANT and dateline
 collocation, bounded coastal fallback, both input configuration formats,
-and both old output modes.
+both old output modes, chunk-size invariance, inconsistent lead offsets,
+and the explicit single-file CLI for Antarctica.
 
-Real CLASS4 files, stereopolar masks, the proprietary MFT libraries and
+Real CLASS4 and stereopolar mask file contents, the proprietary MFT libraries and
 reference Fortran outputs are not present in the repository. On the local
 cluster, before using this for production comparisons:
 
@@ -240,7 +288,7 @@ cluster, before using this for production comparisons:
    described above (especially lead state and time-series labels).
 4. Repeat for ARC and ANT, and for forecasts/persistence at different leads.
    Check the actual CLASS4 dimension names and time attributes if they differ
-   from the inferred schema. Confirm downstream readers accept the NetCDF
+   from the confirmed GLO12V4 schema. Confirm downstream readers accept the NetCDF
    dimension order and metadata.
 
 The synthetic tests validate the implementation logic; they do not prove

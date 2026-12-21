@@ -53,7 +53,9 @@ class Totals:
         """Bin one valid model/observation pair in exactly one category.
 
         cells contains flattened (y,x) grid indices; -1 means outside.
-        One independent accumulation is performed per forecast lead.
+        One independent accumulation is performed per forecast lead. Return
+        raw regional sums for this block, so daily regional metrics need no
+        duplicate grid-sized accumulator.
         """
         cells = np.asarray(cells)
         observed = np.asarray(observed, dtype=np.float64)
@@ -64,15 +66,19 @@ class Totals:
         eligible = ((cells >= 0) & (cells < n) &
                     valid_concentration(observed) & valid_concentration(predicted))
         c = cells[eligible].astype(np.intp, copy=False)
+        if not len(c):
+            return (0, 0., 0., 0, 0, 0, 0)
         obs, pred = observed[eligible], predicted[eligible]
         error = pred - obs
+        square = error * error
         # Fortran uses REAL(KIND=4) for concentrations and the threshold.
         # Compare at that precision so e.g. a stored 0.2 is not counted as > 0.2.
         ice_obs = obs.astype(np.float32) > np.float32(threshold)
         ice_pred = pred.astype(np.float32) > np.float32(threshold)
         self.count[lead] += np.bincount(c, minlength=n)
         self.error[lead] += np.bincount(c, weights=error, minlength=n)
-        self.square[lead] += np.bincount(c, weights=error * error, minlength=n)
+        self.square[lead] += np.bincount(c, weights=square, minlength=n)
+        regional_counts = []
         for array, condition in (
             (self.hit_ice, ice_obs & ice_pred),
             (self.miss, ice_obs & ~ice_pred),
@@ -80,6 +86,13 @@ class Totals:
             (self.hit_water, ~ice_obs & ~ice_pred),
         ):
             array[lead] += np.bincount(c[condition], minlength=n)
+            regional_counts.append(int(np.count_nonzero(condition)))
+        return (len(c), float(error.sum()), float(square.sum()), *regional_counts)
+
+    def add_summary(self, lead, values):
+        """Accumulate the regional sufficient statistics returned by accumulate."""
+        for name, value in zip(self.__dataclass_fields__, values):
+            getattr(self, name)[lead] += value
 
     def metrics(self):
         h, m, f, w = self.hit_ice, self.miss, self.false_alarm, self.hit_water
