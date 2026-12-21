@@ -42,6 +42,8 @@ def parser():
                    help="Spatial search workers; -1 uses all available cores")
     p.add_argument("--chunk-size", type=int, default=250_000,
                    help="Number of profiles per I/O block (default: 250000)")
+    p.add_argument("--output-format", choices=("classic", "netcdf4"),
+                   help="Default: classic NetCDF (64-bit offset), except legacy-daily when netCDF4 is available")
     p.add_argument("--overwrite", action="store_true")
     return p
 
@@ -88,7 +90,8 @@ def main(argv=None):
                                 include_open_water=args.include_open_water, workers=args.workers,
                                 chunk_size=args.chunk_size, resume=args.resume,
                                 overwrite=args.overwrite, require_complete=args.require_complete_months,
-                                continue_on_error=args.continue_on_error, summary_only=args.summary_only)
+                                continue_on_error=args.continue_on_error, summary_only=args.summary_only,
+                                output_format=args.output_format)
             print(f"Completed/reused {result.completed} months; {result.failed} failed or skipped")
             print(result.daily, result.monthly, result.coverage, sep="\n")
             return int(result.failed != 0)
@@ -100,10 +103,11 @@ def main(argv=None):
                                     if value is not None})
         results = run(config, args.zone, kinds, mode=args.mode, mask_path=args.mask,
                       nlead=args.nlead, include_open_water=args.include_open_water,
-                      workers=args.workers, overwrite=args.overwrite, chunk_size=args.chunk_size)
+                      workers=args.workers, overwrite=args.overwrite, chunk_size=args.chunk_size,
+                      output_format=args.output_format)
         for path in results:
             print(path)
-    except (OSError, ValueError, KeyError, IndexError) as exc:
+    except (OSError, ValueError, KeyError, IndexError, RuntimeError) as exc:
         print(f"pct_scores: {exc}", file=sys.stderr)
         return 1
     return 0

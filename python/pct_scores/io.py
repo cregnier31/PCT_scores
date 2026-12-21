@@ -1,7 +1,7 @@
 """Small NetCDF adapter and CLASS4/legacy-namelist readers.
 
-netCDF4 is used in production (including HDF5 NetCDF4 input); scipy's
-NetCDF3 reader/writer is a fallback for classic files and synthetic tests.
+Classic NetCDF is read and written directly with SciPy to avoid loading HDF5.
+netCDF4 is imported only for HDF5/CDF5 input or requested NetCDF4 output.
 """
 
 from contextlib import contextmanager
@@ -10,34 +10,60 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import configparser
 import glob
+import importlib.util
+import logging
 import re
 
 import numpy as np
 from scipy.io import netcdf_file, netcdf_variable
 
-try:
-    from netCDF4 import Dataset
-except ImportError:
-    Dataset = None
+LOG = logging.getLogger(__name__)
 
 EPOCH = datetime(1950, 1, 1, tzinfo=timezone.utc)
 TIME_UNITS = "seconds since 1950-01-01 00:00:00"
 FILL = np.float32(1e35)
 
 
+def _netcdf4_dataset():
+    """Load HDF5/netCDF-C bindings only if a file actually requires them."""
+    try:
+        from netCDF4 import Dataset
+    except ImportError as exc:
+        raise OSError("Install netCDF4 to read HDF5/CDF5 input or write NetCDF4 output") from exc
+    return Dataset
+
+
+def resolve_output_format(output_format=None, *, mode="leadtime"):
+    if output_format is None:
+        # Legacy daily map files can be enormous; keep streaming NetCDF4
+        # for that workflow when installed. Monthly maps and daily regional
+        # series fit comfortably in the classic 64-bit-offset format.
+        return ("netcdf4" if mode == "legacy-daily" and importlib.util.find_spec("netCDF4")
+                else "classic")
+    if output_format not in ("classic", "netcdf4"):
+        raise ValueError(f"Unknown NetCDF output format: {output_format}")
+    return output_format
+
+
 @contextmanager
 def open_input(path):
-    if Dataset is not None:
-        ds = Dataset(path, "r")
+    with open(path, "rb") as stream:
+        magic = stream.read(8)
+    if magic[:4] in (b"CDF\x01", b"CDF\x02"):
+        backend = "classic (SciPy)"
+        ds = netcdf_file(path, "r", mmap=True)
     else:
-        try:
-            ds = netcdf_file(path, "r", mmap=True)
-        except (TypeError, ValueError) as exc:
-            raise OSError(f"{path}: install netCDF4 to read NetCDF4/HDF5 files") from exc
+        backend = "netCDF4"
+        ds = _netcdf4_dataset()(path, "r")
+    LOG.debug("Opened %s using %s", path, backend)
     try:
         yield ds
     finally:
-        ds.close()
+        LOG.debug("Closing input %s using %s", path, backend)
+        try:
+            ds.close()
+        except (OSError, RuntimeError) as exc:
+            raise OSError(f"{path}: {backend} input close failed: {exc}") from exc
 
 
 def attr(variable, name, default=None):
@@ -50,12 +76,42 @@ def read(variable, key=slice(None)):
     # The netCDF4 library already applies scale/offset and masks its fill values.
     if not isinstance(variable, netcdf_variable):
         return np.ma.asarray(raw, dtype=np.float64).filled(np.nan)
-    a = np.asarray(raw, dtype=np.float64).copy()
-    for name in ("_FillValue", "missing_value"):
-        value = attr(variable, name)
+    # Match the relevant automatic mask/scale operations for classic files.
+    # Mask stored (packed) values before applying scale and offset.
+    raw = np.asarray(raw)
+    unsigned = raw.dtype.kind == "i" and str(attr(variable, "_Unsigned", "")).lower() == "true"
+    storage_dtype = raw.dtype
+    if unsigned:
+        raw = raw.view(np.dtype(storage_dtype.str.replace("i", "u", 1)))
+
+    def packed(value):
+        if unsigned:
+            return np.asarray(value, dtype=storage_dtype).view(raw.dtype)
+        return np.asarray(value)
+
+    a = raw.astype(np.float64, copy=True)
+    missing = np.zeros(a.shape, dtype=bool)
+    fill = attr(variable, "_FillValue")
+    if fill is None:
+        defaults = {("i", 1): -127, ("i", 2): -32767, ("i", 4): -2147483647,
+                    ("f", 4): np.float32(9.969209968386869e36), ("f", 8): 9.969209968386869e36}
+        fill = defaults.get((storage_dtype.kind, storage_dtype.itemsize))
+    for value in (fill, attr(variable, "missing_value")):
         if value is not None:
-            for missing in np.atleast_1d(value):
-                a[a == missing] = np.nan
+            for val in np.atleast_1d(packed(value)):
+                missing |= (a == val)
+    bounds = attr(variable, "valid_range")
+    if bounds is not None and np.size(bounds) == 2:
+        low, high = packed(bounds)
+    else:
+        low, high = attr(variable, "valid_min"), attr(variable, "valid_max")
+        low = packed(low) if low is not None else None
+        high = packed(high) if high is not None else None
+    if low is not None:
+        missing |= (a < low)
+    if high is not None:
+        missing |= (a > high)
+    a[missing] = np.nan
     a = a * float(attr(variable, "scale_factor", 1)) + float(attr(variable, "add_offset", 0))
     return a
 
@@ -308,7 +364,11 @@ class Class4Reader:
 @contextmanager
 def open_class4(path, model, kinds, *, require_time=True):
     with open_input(path) as ds:
-        yield Class4Reader(ds, model, kinds, require_time=require_time)
+        reader = Class4Reader(ds, model, kinds, require_time=require_time)
+        try:
+            yield reader
+        finally:
+            reader.ds = None
 
 
 def load_daily(path, model, kinds, *, require_time=True):
@@ -399,16 +459,28 @@ def read_namelist(path):
 class Output:
     """NetCDF writer with a common interface for netCDF4 and scipy."""
 
-    def __init__(self, path, dims, attributes):
-        self.nc4 = Dataset is not None
-        self.ds = Dataset(path, "w", format="NETCDF4") if self.nc4 else netcdf_file(path, "w", version=2)
-        for name, length in dims.items():
-            self.ds.createDimension(name, length)
-        for name, value in attributes.items():
-            setattr(self.ds, name, value)
+    def __init__(self, path, dims, attributes, *, file_format="classic"):
+        self.file_format = resolve_output_format(file_format)
+        self.nc4 = self.file_format == "netcdf4"
+        self.path = Path(path)
+        self.ds = (_netcdf4_dataset()(path, "w", format="NETCDF4") if self.nc4
+                   else netcdf_file(path, "w", version=2))
+        try:
+            for name, length in dims.items():
+                self.ds.createDimension(name, length)
+            for name, value in attributes.items():
+                setattr(self.ds, name, value)
+        except BaseException:
+            self.close()
+            raise
 
     def close(self):
-        self.ds.close()
+        ds, self.ds = self.ds, None
+        if ds is not None:
+            try:
+                ds.close()
+            except (OSError, RuntimeError) as exc:
+                raise OSError(f"{self.path}: {self.file_format} output close failed: {exc}") from exc
 
     def create(self, name, dims, *, dtype="f4", units=None, description=None, fill=True):
         fill_value = np.dtype(dtype).type(FILL) if fill else None

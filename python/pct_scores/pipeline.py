@@ -9,7 +9,7 @@ import tempfile
 import numpy as np
 
 from .grid import PolarGrid
-from .io import Output, TIME_UNITS, date_label, open_class4, load_grid
+from .io import Output, TIME_UNITS, date_label, open_class4, load_grid, resolve_output_format, open_input, read
 from .scores import Totals, valid_concentration
 
 LOG = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ COUNT_FIELDS = {"sum", "Hitice", "Miss", "FalseAlarm", "Hitwater"}
 
 
 @contextmanager
-def output_file(path, dims, attributes, overwrite):
+def output_file(path, dims, attributes, overwrite, *, output_format="classic"):
     """Write a temporary file before publishing a completed result."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,17 +40,41 @@ def output_file(path, dims, attributes, overwrite):
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     os.close(fd)
     try:
-        out = Output(tmp, dims, attributes)
+        LOG.info("Writing %s (%s)", path, output_format)
+        out = Output(tmp, dims, attributes, file_format=output_format)
         try:
             yield out
         finally:
+            LOG.info("Closing output: %s", path)
             out.close()
         if path.exists() and not overwrite:
             raise FileExistsError(path)
         os.replace(tmp, path)
+        LOG.info("Completed output: %s", path)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise OSError(f"{path}: {output_format} output failed: {exc}") from exc
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+
+
+def probe_output(outdir, output_format):
+    """Check that the chosen backend can write, close and reopen on this filesystem."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".output-check-", dir=outdir) as directory:
+        path = Path(directory) / "check.nc"
+        try:
+            out = Output(path, {"n": 2}, {}, file_format=output_format)
+            try:
+                out.put("test", ("n",), [1., 2.])
+            finally:
+                out.close()
+            with open_input(path) as ds:
+                if not np.array_equal(read(ds.variables["test"]), [1., 2.]):
+                    raise OSError("Output verification failed")
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise OSError(f"NetCDF output preflight in {outdir} ({output_format}): {exc}") from exc
+    LOG.info("NetCDF output preflight passed (%s)", output_format)
 
 
 def grid_fields(out, data, grid, *, with_canvas=False):
@@ -99,13 +123,13 @@ def time_field(out, times, validity):
 
 
 def write_leadtime(path, data, grid, totals, daily, times, validity, attributes, overwrite,
-                   *, best=False, axis=None):
+                   *, best=False, axis=None, output_format="classic"):
     ny, nx = grid.shape
     nlead = totals.count.shape[0]
     dims = {"y": ny, "x": nx, "time": len(times)}
     if not best:
         dims["z"] = nlead
-    with output_file(path, dims, attributes, overwrite) as out:
+    with output_file(path, dims, attributes, overwrite, output_format=output_format) as out:
         grid_fields(out, data, grid)
         time_field(out, times, validity)
         metrics = totals.metrics()
@@ -129,10 +153,10 @@ def write_leadtime(path, data, grid, totals, daily, times, validity, attributes,
             lead_fields(out, axis)
 
 
-def write_legacy_map(path, data, grid, totals, attributes, overwrite, axis):
+def write_legacy_map(path, data, grid, totals, attributes, overwrite, axis, *, output_format="classic"):
     nlead = totals.count.shape[0]
     with output_file(path, {"z": nlead, "y": grid.ny, "x": grid.nx},
-                     attributes, overwrite) as out:
+                     attributes, overwrite, output_format=output_format) as out:
         grid_fields(out, data, grid, with_canvas=True)
         metric_fields(out, {key: value.reshape(nlead, *grid.shape)
                             for key, value in totals.metrics().items()}, ("z", "y", "x"), axis=axis)
@@ -199,7 +223,8 @@ def _check_targets(paths, overwrite):
 
 
 def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
-        nlead=None, include_open_water=False, workers=1, overwrite=False, chunk_size=250_000):
+        nlead=None, include_open_water=False, workers=1, overwrite=False, chunk_size=250_000,
+        output_format=None):
     """Process daily CLASS4 data once, preserving independent lead statistics."""
     if chunk_size < 1:
         raise ValueError("chunk_size must be positive")
@@ -212,7 +237,9 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
     if any(kind not in ("fcst", "pers") for kind in kinds) or len(set(kinds)) != len(kinds) or not kinds:
         raise ValueError("Choose fcst and/or pers")
     mask_path = Path(mask_path) if mask_path else config.mask_dir / f"Stereopolar_{zone}_msk.nc"
+    LOG.info("Reading grid mask: %s", mask_path)
     data = load_grid(mask_path)
+    LOG.info("Grid mask closed")
     grid = PolarGrid(data.longitude, data.latitude, data.mask, workers=workers)
     threshold = config.selection_threshold if mode == "legacy-map" else config.threshold
     include_water = include_open_water or mode == "legacy-map"
@@ -228,6 +255,8 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                                "observed concentration strictly above selection threshold"),
     }
     outdir = Path(config.output_dir)
+    output_format = resolve_output_format(output_format, mode=mode)
+    probe_output(outdir, output_format)
     times, validity, labels = [], [], []
     counts, axes = None, {}
     totals, series, writers = {}, {}, {}
@@ -271,7 +300,7 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                             _check_targets(paths, overwrite)
                             for kind, path in zip(kinds, paths):
                                 dims = {"z": counts[kind], "time": len(config.files), "y": grid.ny, "x": grid.nx}
-                                out = stack.enter_context(output_file(path, dims, attributes, overwrite))
+                                out = stack.enter_context(output_file(path, dims, attributes, overwrite, output_format=output_format))
                                 writers[kind] = DailyWriter(out, data, grid, axes[kind], kind)
                     else:
                         for kind in kinds:
@@ -306,8 +335,7 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                                 if mode == "leadtime":
                                     summaries[kind].add_summary(lead, summary)
                             del prediction
-                    LOG.info("  %d total profiles; %d QC/latitude-selected; %d collocated",
-                             reader.nobs, eligible_count, matched_count)
+                    nobs = reader.nobs
                     if mode == "leadtime":
                         for kind in all_kinds:
                             series[kind].append(summaries[kind].metrics())
@@ -315,13 +343,17 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                         for kind in kinds:
                             writers[kind].append(index, reader.time, reader.validity_time, raw[kind], raw["best"])
                         del raw
+                    LOG.info("  Closing CLASS4 input")
+                LOG.info("  %d total profiles; %d QC/latitude-selected; %d collocated (input closed)",
+                         nobs, eligible_count, matched_count)
             except FileExistsError:
                 raise
-            except (OSError, ValueError, IndexError, KeyError) as exc:
+            except (OSError, ValueError, IndexError, KeyError, RuntimeError) as exc:
                 raise ValueError(f"{file}: {exc}") from exc
         if mode == "legacy-daily":
             return paths
 
+    LOG.info("All %d CLASS4 inputs closed; writing statistics", len(config.files))
     if mode == "leadtime":
         dates = [date_label(value, legacy_offset=False) for value in (labels[0], labels[-1])]
         prefix = f"Stats_contable_timeseries_{zone}_{dates[0]}_{dates[1]}_seuil{config.threshold:.2f}"
@@ -330,7 +362,7 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
         for kind, path in zip(all_kinds, paths):
             write_leadtime(path, data, grid, totals[kind], series[kind], times, np.asarray(validity),
                            {**attributes, "prediction": kind}, overwrite, best=kind == "best",
-                           axis=axes.get(kind))
+                           axis=axes.get(kind), output_format=output_format)
     else:
         date = config.date
         if not date:
@@ -342,5 +374,5 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                  for kind in kinds]
         _check_targets(paths, overwrite)
         for kind, path in zip(kinds, paths):
-            write_legacy_map(path, data, grid, totals[kind], {**attributes, "prediction": kind}, overwrite, axes[kind])
+            write_legacy_map(path, data, grid, totals[kind], {**attributes, "prediction": kind}, overwrite, axes[kind], output_format=output_format)
     return paths

@@ -65,6 +65,27 @@ class PeriodTests(unittest.TestCase):
         self.assertAlmostEqual(float(m["PCT"]),.6)
         self.assertTrue((result.monthly.parent/"2024-04"/"completed.json").exists())
 
+    def test_classic_io_never_uses_hdf5(self):
+        with patch("pct_scores.io._netcdf4_dataset",
+                   side_effect=AssertionError("classic files must not load netCDF4")):
+            result = self.run_range(output_format="classic")
+            self.assertEqual((result.completed, result.failed), (2, 0))
+            outputs = sorted(result.monthly.parent.glob("*/*.nc"))
+            self.assertEqual(len(outputs), 6)
+            for path in outputs:
+                with path.open("rb") as stream:
+                    self.assertEqual(stream.read(4), b"CDF\x02")
+            self.assertEqual(self.run_range(resume=True).completed, 2)
+
+    def test_failed_validation_not_published(self):
+        with patch("pct_scores.period.score_rows", side_effect=OSError("test read error")):
+            result = self.run_range(continue_on_error=True)
+        self.assertEqual((result.completed, result.failed), (0, 2))
+        self.assertFalse(list(result.monthly.parent.glob("*/completed.json")))
+        self.assertFalse(list(result.monthly.parent.glob("*/*.nc")))
+        self.assertIn("regional score read/validation failed", rows(result.coverage)[0]["message"])
+        self.assertEqual(self.run_range(resume=True).completed, 2)
+
     def test_resume_and_summary_only(self):
         result = self.run_range()
         original = result.monthly.read_text()
@@ -92,7 +113,7 @@ class PeriodTests(unittest.TestCase):
 
     def test_cli_period(self):
         rc = main(["--config",str(self.cfg),"--start","2024-04","--end","2024-04",
-                   "--zone","ARC","--leadtype","both","--chunk-size","2","--output-dir",str(self.root/"cli")])
+                   "--zone","ARC","--leadtype","both","--output-format","classic","--chunk-size","2","--output-dir",str(self.root/"cli")])
         self.assertEqual(rc,0)
         self.assertTrue((self.root/"cli"/"TEST"/"ARC"/"monthly_scores_2024-04_2024-04.csv").is_file())
 

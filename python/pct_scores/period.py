@@ -184,7 +184,7 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
                mask_path=None, threshold=None, selection_threshold=None, nlead=None,
                include_open_water=False, workers=1, chunk_size=250_000, resume=False,
                overwrite=False, require_complete=False, continue_on_error=False,
-               summary_only=False):
+               summary_only=False, output_format=None):
     """Process each available month, then consolidate daily/monthly CSV scores."""
     months = list(months_inclusive(start, end))
     if resume and overwrite:
@@ -239,6 +239,19 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
                 manifest_path = directory/"completed.json"
                 sig = signature(config, zone, kinds, mask, nlead, include_open_water)
                 kinds_written = ("best", *kinds)
+                month_daily, month_scored = [], []
+
+                def validate_outputs(paths):
+                    for kind, path in zip(kinds_written, paths):
+                        LOG.info("Reading regional scores: %s", path)
+                        try:
+                            d, m = score_rows(path, model=model, zone=zone, month=label,
+                                              kind=kind, dates=dates, expected_days=expected)
+                        except (OSError, RuntimeError, ValueError, KeyError, IndexError) as exc:
+                            raise ValueError(f"{path}: regional score read/validation failed: {exc}") from exc
+                        month_daily.extend(d)
+                        month_scored.extend(m)
+
                 if (resume or summary_only) and manifest_path.is_file():
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                     if manifest["signature"] != sig:
@@ -250,6 +263,7 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
                     paths = [directory/names[k] for k in kinds_written]
                     if not all(p.is_file() for p in paths):
                         raise ValueError(f"{directory}: a completed output file is missing")
+                    validate_outputs(paths)
                     row["status"] = "reused"
                 elif summary_only:
                     raise FileNotFoundError(f"No completed monthly results: {directory}")
@@ -261,7 +275,8 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
                     with tempfile.TemporaryDirectory(prefix=".staging-", dir=directory) as tmp:
                         staged = run(replace(config, output_dir=Path(tmp)), zone, kinds,
                                      mask_path=mask, nlead=nlead, include_open_water=include_open_water,
-                                     workers=workers, chunk_size=chunk_size)
+                                     workers=workers, chunk_size=chunk_size, output_format=output_format)
+                        validate_outputs(staged)
                         paths = [directory/p.name for p in staged]
                         if not overwrite and any(p.exists() for p in paths):
                             raise FileExistsError(f"{directory}: output exists without a matching manifest; "
@@ -273,14 +288,7 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
                         atomic_text(manifest_path, lambda f: json.dump(
                             {"signature": sig, "outputs": dict(zip(kinds_written, (p.name for p in paths)))}, f, indent=2))
                     row["status"] = "processed"
-                # Validate and read the outputs before adding this month to
-                # the combined tables; a failed month contributes no rows.
-                month_daily, month_scored = [], []
-                for kind, path in zip(kinds_written, paths):
-                    d, m = score_rows(path, model=model, zone=zone, month=label,
-                                      kind=kind, dates=dates, expected_days=expected)
-                    month_daily.extend(d)
-                    month_scored.extend(m)
+                    LOG.info("%s: validated and published monthly results", label)
                 daily_rows.extend(month_daily)
                 monthly_rows.extend(month_scored)
                 completed += 1

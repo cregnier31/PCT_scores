@@ -14,8 +14,12 @@ python -m pip install -e ./python
 ```
 
 Requirements: Python 3.10+, NumPy, SciPy and netCDF4.
-The netCDF4 dependency reads both classic and HDF5/NetCDF4 files. For small
-classic-NetCDF tests the code can also run with SciPy's NetCDF3 backend.
+Classic NetCDF inputs (CDF-1 and CDF-2) are read using SciPy, without
+loading HDF5; NetCDF4/HDF5 and CDF-5 inputs use the netCDF4 dependency.
+Monthly outputs default to classic NetCDF (CDF-2, 64-bit offset,
+uncompressed). Use `--output-format netcdf4` to opt into compressed NetCDF4.
+Legacy daily gridded output defaults to NetCDF4 when available to stream
+large files; the SciPy backend keeps the output arrays in RAM.
 
 ## Run
 
@@ -23,11 +27,12 @@ classic-NetCDF tests the code can also run with SciPy's NetCDF3 backend.
 
 Reuse the existing model configuration; no namelist generation is necessary.
 For the operational GLO12V4 files in the CLASS4 GODAE OPER directory, use
-`aice/cfg/GLO12V4.cfg` (the root `cfg/GLO12V4.cfg` points to a different
-scratch directory). For example:
+the current `cfg/GLO12V4.cfg`, not the obsolete config under `aice/cfg/`.
+Use the current site paths, including `cl_dirmask=/data/rd_exchange/cregnier/static/`.
+For example:
 
 ```bash
-pct-scores --config aice/cfg/GLO12V4.cfg --year 2026 --month 11 \
+pct-scores --config cfg/GLO12V4.cfg --year 2026 --month 11 \
   -z ARC -f both --workers 8
 ```
 
@@ -49,7 +54,7 @@ override them with `--data-dir`, `--mask` and `--output-dir`.
 Before running a whole month, try one operational file:
 
 ```bash
-pct-scores --config aice/cfg/GLO12V4.cfg \
+pct-scores --config cfg/GLO12V4.cfg \
   --input /sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V4/data_CLASS4_GODAE/OPER/class4_20261128_GLO12V4_orca12_aice.nc \
   -z ARC -f both --mask /path/to/static/Stereopolar_ARC_msk.nc \
   --output-dir ./stats_python --workers 8 --chunk-size 250000
@@ -80,7 +85,7 @@ not assumed to be 24-hour increments.
 For the complete requested calendar interval, use the inclusive month flags:
 
 ```bash
-pct-scores --config aice/cfg/GLO12V4.cfg \
+pct-scores --config cfg/GLO12V4.cfg \
   --start 2024-01 --end 2026-12 --zone ARC --leadtype both \
   --output-dir ./stats_python --workers 8 --resume --continue-on-error
 ```
@@ -97,7 +102,7 @@ Slurm job array is preferable to a very long login-node process:
 ```bash
 PCT_MAX_PARALLEL=3 PCT_CPUS=8 PCT_MEM=4G PCT_TIME=03:00:00 \
 bash python/scripts/submit_period.sh \
-  2024-01 2026-12 aice/cfg/GLO12V4.cfg ARC ./stats_python
+  2024-01 2026-12 cfg/GLO12V4.cfg ARC ./stats_python
 ```
 
 If the mask configured in your CFG is not the correct location, add its
@@ -138,7 +143,7 @@ month using the same output directory with `--overwrite`, then consolidate
 again:
 
 ```bash
-pct-scores --config aice/cfg/GLO12V4.cfg \
+pct-scores --config cfg/GLO12V4.cfg \
   --start 2024-01 --end 2026-12 -z ARC -f both \
   --output-dir ./stats_python --summary-only --continue-on-error
 ```
@@ -152,6 +157,37 @@ successful months. All period mode settings must be identical between the
 monthly jobs and the consolidation job (including data directory, mask,
 thresholds and lead type). A single output directory is intended for one
 scoring configuration per model and zone.
+
+### Recovering from a NetCDF HDF error or segmentation fault
+
+For a failure near monthly output, run the affected months directly
+(without Slurm) using classic NetCDF and Python's fault handler:
+
+```bash
+python -X faulthandler -m pct_scores --config cfg/GLO12V4.cfg \
+  --start 2024-05 --end 2024-06 -z ARC -f both \
+  --output-format classic --workers 8 --resume --continue-on-error
+```
+
+Keep the original output directory, mask, thresholds and other scoring
+options. If you previously supplied `--output-dir`, pass the same value.
+The output backend does not change the computation of the score formulas.
+Classic monthly files are uncompressed and may require more disk space.
+A small write/close/reopen test is run before reading the day's data;
+logs then distinguish input close, monthly output close and regional
+score validation. Only validated new monthly outputs receive a completion
+manifest. `--resume` reuses valid previously completed results regardless
+of output format; a month without a manifest is recomputed. If a previous
+run already published unreadable files or a manifest, inspect the affected
+month and rerun that month explicitly with `--overwrite` instead of
+`--resume`, or choose a fresh output directory.
+
+An HDF5 input can still fail within the native library. Use
+`ncdump -k <CLASS4-file>` and `ncdump -k <mask-file>` to check the file
+formats. If the error persists, capture the complete error or fault
+handler traceback, along with the last input/output log line and the
+netCDF4/HDF5 library versions. The workaround does not establish the
+original cause of the native failure.
 
 ### Existing namelist
 
