@@ -158,6 +158,81 @@ monthly jobs and the consolidation job (including data directory, mask,
 thresholds and lead type). A single output directory is intended for one
 scoring configuration per model and zone.
 
+### Plot regional sea-ice score time series (daily or monthly)
+
+The refactored plotting scripts are in `python/scripts/`:
+
+* `plot_GLO12_systems_forecast_timeseries_aice.py` — select CSV inputs,
+  dates, model labels, zones, forecast offsets and the desired figures.
+* `timeseries_plot_aice.py` — reusable Matplotlib figure and smoothing code.
+
+They run headlessly (Agg) without Slurm, reading only the consolidated CSV
+summaries. No CLASS4 or gridded NetCDF files are reopened. Install Matplotlib
+if not already available (`python -m pip install "matplotlib>=3.6"`),
+or install the package with its optional plotting dependency
+(`python -m pip install -e './python[plot]'`).
+
+From the repository root, for completed GLO12V4 Arctic results from
+January 2024 to November 2026:
+
+```bash
+SCORES=stats_python/python_period/GLO12V4/ARC
+python python/scripts/plot_GLO12_systems_forecast_timeseries_aice.py \
+  --input "$SCORES/daily_scores_2024-01_2026-11.csv" \
+  --zone ARC --start 2024-01 --end 2026-11 \
+  --lead-indices 1 3 5 7 9 --predictions fcst pers best \
+  --window 7 --layout multi --output-dir imgs/aice/GLO12V4/daily
+```
+
+The example writes one five-panel PNG per lead (PCT, PCI, frequency BIAS,
+PCW, and RMSD with signed mean difference shown dashed). Forecast,
+persistence and best estimate are compared, and the gray background bars
+show valid-pair counts for the first labeled series. The lead labels
+come from the input CSV offsets, so index 1 need not correspond to 24 h.
+
+Use the weighted monthly CSV for the unsmoothed longer-term evolution:
+
+```bash
+python python/scripts/plot_GLO12_systems_forecast_timeseries_aice.py \
+  --input "$SCORES/monthly_scores_2024-01_2026-11.csv" \
+  --zone ARC --start 2024-01 --end 2026-11 \
+  --lead-indices 1 3 5 7 9 --predictions fcst pers best \
+  --window 1 --layout multi --output-dir imgs/aice/GLO12V4/monthly
+```
+
+Weighted monthly scores are already calculated from the daily sufficient
+statistics by the scoring pipeline; the plotting program does not average
+daily scores to construct monthly metrics. Incomplete months describe only
+the available files: inspect the matching coverage CSV. Missing periods
+remain gaps; legitimate zero scores are retained. Frequency BIAS can
+exceed 1 (the reference line is 1), whereas PCT, PCI and PCW are fractions.
+The concentration mean difference (MD) is a signed model-minus-observation
+error, not the frequency BIAS.
+
+Other options:
+
+* `--layout single` (default) yields one file per metric and lead, matching
+  the original single-plot workflow. `--layout both` writes both forms.
+* `--metrics PCT PCI PCW BIAS RMSD MD` selects individual metrics;
+  RMSD always includes the corresponding signed mean difference.
+* `--window 1` (default) leaves scores unsmoothed. For daily inputs
+  `--window 2` resembles the original median filter, or `--window 30`
+  gives a longer centered median. For monthly inputs the window is in
+  months. The original observation counts are not smoothed.
+* `--lead-hours 12 60 108` selects exact offsets instead of one-based
+  indices, when those offsets are present in the CSV.
+* `--predictions fcst` plots forecasts only; `--predictions best` plots
+  the best-estimate time series once without a forecast lead dimension.
+* `--input other_model.csv` can be repeated to compare models for the same
+  zone/frequency; optionally repeat `--label` once per input to distinguish
+  runs with identical model names. Use `--lead-hours` when comparing
+  forecasts at the same physical time rather than the same lead index.
+  Select just one consolidated period per system so overlapping summaries
+  cannot double-count dates.
+* Use `--zone ANT` with Antarctic results, `--no-counts` for line-only
+  plots, `--format pdf` or `--format svg` for vector export, or
+  `--overwrite` to replace existing figures.
+
 ### Lower RAM requirements (no Slurm)
 
 The default lead-time workflow stores accumulators only at wet grid cells,
@@ -458,3 +533,4 @@ cluster, before using this for production comparisons:
 
 The synthetic tests validate the implementation logic; they do not prove
 numerical equivalence on your operational datasets or MFT outputs.
+

@@ -9,8 +9,12 @@ description = "Python implementation of the CLASS4 sea-ice verification workflow
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scipy>=1.10", "netCDF4>=1.6"]
 
+[project.optional-dependencies]
+plot = ["matplotlib>=3.6"]
+
 [project.scripts]
 pct-scores = "pct_scores.__main__:main"
 
 [tool.setuptools]
 packages = ["pct_scores"]
+
