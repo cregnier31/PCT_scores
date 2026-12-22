@@ -40,10 +40,12 @@ def parser():
                    help="Do not apply the observation concentration selection threshold")
     p.add_argument("-p", "--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", "1")),
                    help="Spatial search workers; -1 uses all available cores")
-    p.add_argument("--chunk-size", type=int, default=250_000,
-                   help="Number of profiles per I/O block (default: 250000)")
+    p.add_argument("--chunk-size", type=int, default=50_000,
+                   help="Number of profiles per I/O block (default: 50000)")
     p.add_argument("--output-format", choices=("classic", "netcdf4"),
                    help="Default: classic NetCDF (64-bit offset), except legacy-daily when netCDF4 is available")
+    p.add_argument("--regional-only", action="store_true",
+                   help="Calculate regional daily/monthly scores without gridded maps (lower memory and disk usage)")
     p.add_argument("--overwrite", action="store_true")
     return p
 
@@ -73,6 +75,8 @@ def main(argv=None):
         p.error("--input and --data-dir cannot be combined")
     if args.namelist and (args.year is not None or args.input or args.data_dir):
         p.error("--year/--month, --input and --data-dir are only for --config")
+    if args.regional_only and args.mode != "leadtime":
+        p.error("--regional-only requires --mode leadtime")
     if args.chunk_size < 1:
         p.error("--chunk-size must be positive")
     if args.nlead is not None and args.nlead < 1:
@@ -91,7 +95,7 @@ def main(argv=None):
                                 chunk_size=args.chunk_size, resume=args.resume,
                                 overwrite=args.overwrite, require_complete=args.require_complete_months,
                                 continue_on_error=args.continue_on_error, summary_only=args.summary_only,
-                                output_format=args.output_format)
+                                output_format=args.output_format, regional_only=args.regional_only)
             print(f"Completed/reused {result.completed} months; {result.failed} failed or skipped")
             print(result.daily, result.monthly, result.coverage, sep="\n")
             return int(result.failed != 0)
@@ -104,7 +108,7 @@ def main(argv=None):
         results = run(config, args.zone, kinds, mode=args.mode, mask_path=args.mask,
                       nlead=args.nlead, include_open_water=args.include_open_water,
                       workers=args.workers, overwrite=args.overwrite, chunk_size=args.chunk_size,
-                      output_format=args.output_format)
+                      output_format=args.output_format, regional_only=args.regional_only)
         for path in results:
             print(path)
     except (OSError, ValueError, KeyError, IndexError, RuntimeError) as exc:

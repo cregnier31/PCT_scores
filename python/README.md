@@ -57,14 +57,14 @@ Before running a whole month, try one operational file:
 pct-scores --config cfg/GLO12V4.cfg \
   --input /sortref/calval/DATA_COLOCATIONS/T_S_data_new/GLO12V4/data_CLASS4_GODAE/OPER/class4_20261128_GLO12V4_orca12_aice.nc \
   -z ARC -f both --mask /path/to/static/Stereopolar_ARC_msk.nc \
-  --output-dir ./stats_python --workers 8 --chunk-size 250000
+  --output-dir ./stats_python --workers 8 --chunk-size 50000
 ```
 
 Set `--mask` to your actual static-grid location; omit it if the config
 path is correct. Repeat `--input` for an explicit list of files.
 
 The operational file header reports 3,998,264 observations and ten forecast
-leads. Data are read in profile blocks (250,000 by default, configurable
+leads. Data are read in profile blocks (50,000 by default, configurable
 with `--chunk-size`), and forecast/persistence predictions are read one
 kind at a time only for blocks having collocated samples. Monthly maps
 are accumulated directly and regional daily statistics need only small
@@ -157,6 +157,56 @@ successful months. All period mode settings must be identical between the
 monthly jobs and the consolidation job (including data directory, mask,
 thresholds and lead type). A single output directory is intended for one
 scoring configuration per model and zone.
+
+### Lower RAM requirements (no Slurm)
+
+The default lead-time workflow stores accumulators only at wet grid cells,
+uses exact 32-bit counters when the cumulative number of profiles guarantees
+they fit (automatically widens to 64 bits before an overflow is possible),
+and retains double precision for error sums. Score maps are expanded and
+written one lead at a time. Input blocks default to 50,000 profiles;
+the collocation kernel uses bounded 4,096-point batches. Native NetCDF4
+read caches for chunked variables are bounded to 4 MiB each.
+
+Keep every forecast/persistence map and daily regional series:
+
+```bash
+/usr/bin/time -v python -X faulthandler -m pct_scores \
+  --config cfg/GLO12V4.cfg --start 2024-05 --end 2024-05 \
+  -z ARC -f both --output-format classic --chunk-size 50000 \
+  --workers 2 --resume
+```
+
+If needed, reduce `--chunk-size` to 20000; smaller batches may increase
+I/O/CPU time, especially with compressed inputs. Keep any existing
+output-directory override and scientific options. The `time -v` report's
+maximum resident set size is the process peak (including resident pages
+from memory-mapped classic input files).
+
+If only the regional forecast/persistence score time series and CSV tables
+are needed, use `--regional-only`. This still performs the same latitude,
+QC, threshold and ocean-grid collocation checks for every input profile
+and lead, but produces no spatial maps. It works with `--resume` and
+`--summary-only` and uses `cl_path/python_period_regional` by default,
+separate from the existing mapped results. If overriding the output
+directory, choose a separate location.
+
+```bash
+python -X faulthandler -m pct_scores --config cfg/GLO12V4.cfg \
+  --start 2024-01 --end 2026-12 -z ARC -f both --regional-only \
+  --output-format classic --workers 2 --resume --continue-on-error
+```
+
+A local synthetic benchmark with the ARC grid dimensions (559 x 379,
+25% masked land), a single classic NetCDF CLASS4 file containing 4 million
+profiles (800,000 QC-selected), 10 leads, both prediction types, and one
+worker measured peak process RSS of approximately 574 MiB before the
+optimization, 350 MiB with all maps, and 218 MiB in regional-only mode.
+All 81 full-output variables and all 33 regional time-series score
+variables matched the earlier output within numerical tolerance.
+Actual RAM and run time depend on file layout, grid mask, number of
+workers, backend caches and data; this is not a measurement on px-167
+or a complete operational month.
 
 ### Recovering from a NetCDF HDF error or segmentation fault
 

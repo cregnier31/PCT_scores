@@ -13,7 +13,7 @@ Usage: bash python/scripts/submit_period.sh START END CONFIG ZONE OUTPUT_DIR [MA
 
 Environment overrides:
   PCT_MAX_PARALLEL=3  PCT_CPUS=8  PCT_MEM=4G  PCT_TIME=03:00:00
-  PCT_PARTITION=     PCT_LEADTYPE=both  PCT_CHUNK_SIZE=250000
+  PCT_PARTITION=     PCT_LEADTYPE=both  PCT_CHUNK_SIZE=50000
   PCT_DATA_DIR=      PCT_PYTHON=python
 HELP
 }
@@ -31,7 +31,7 @@ start="$1"; end="$2"; config="$3"; zone="$4"; out="$5"; mask="${6:-}"
 
 export PCT_PYTHON="${PCT_PYTHON:-python}"
 export PCT_LEADTYPE="${PCT_LEADTYPE:-both}"
-export PCT_CHUNK_SIZE="${PCT_CHUNK_SIZE:-250000}"
+export PCT_CHUNK_SIZE="${PCT_CHUNK_SIZE:-50000}"
 export PCT_CPUS="${PCT_CPUS:-8}"
 export PCT_DATA_DIR="${PCT_DATA_DIR:-}"
 base=("$PCT_PYTHON" -m pct_scores --config "$config" --zone "$zone" --leadtype "$PCT_LEADTYPE"

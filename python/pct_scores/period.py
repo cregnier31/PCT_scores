@@ -73,7 +73,7 @@ def file_identity(path):
     return {"path": str(path), "size": st.st_size, "mtime_ns": st.st_mtime_ns}
 
 
-def signature(config, zone, kinds, mask, nlead, include_open_water):
+def signature(config, zone, kinds, mask, nlead, include_open_water, regional_only=False):
     """Do not reuse results if the inputs or scoring options have changed."""
     return {
         "schema_version": 1,
@@ -82,6 +82,7 @@ def signature(config, zone, kinds, mask, nlead, include_open_water):
         "nlead": nlead, "include_open_water": include_open_water,
         "inputs": [file_identity(p) for p in config.files],
         "mask": file_identity(mask),
+        **({"regional_only": True} if regional_only else {}),
     }
 
 
@@ -182,9 +183,9 @@ class PeriodResult:
 
 def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_dir=None,
                mask_path=None, threshold=None, selection_threshold=None, nlead=None,
-               include_open_water=False, workers=1, chunk_size=250_000, resume=False,
+               include_open_water=False, workers=1, chunk_size=50_000, resume=False,
                overwrite=False, require_complete=False, continue_on_error=False,
-               summary_only=False, output_format=None):
+               summary_only=False, output_format=None, regional_only=False):
     """Process each available month, then consolidate daily/monthly CSV scores."""
     months = list(months_inclusive(start, end))
     if resume and overwrite:
@@ -196,7 +197,8 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
     mask = Path(mask_path) if mask_path else first.mask_dir / f"Stereopolar_{zone}_msk.nc"
     if not mask.is_file():
         raise FileNotFoundError(f"Grid mask does not exist: {mask}")
-    root = (Path(output_dir) if output_dir else first.output_dir/"python_period") / model / zone
+    default_dir = "python_period_regional" if regional_only else "python_period"
+    root = (Path(output_dir) if output_dir else first.output_dir/default_dir) / model / zone
     root.mkdir(parents=True, exist_ok=True)
     tag = f"{start}_{end}"
     daily_path = root/f"daily_scores_{tag}.csv"
@@ -237,7 +239,7 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
                     LOG.warning("%s: %d missing days; scores describe available inputs only", label, len(missing))
                 directory.mkdir(parents=True, exist_ok=True)
                 manifest_path = directory/"completed.json"
-                sig = signature(config, zone, kinds, mask, nlead, include_open_water)
+                sig = signature(config, zone, kinds, mask, nlead, include_open_water, regional_only)
                 kinds_written = ("best", *kinds)
                 month_daily, month_scored = [], []
 
@@ -275,7 +277,8 @@ def run_period(config_path, start, end, zone, kinds, *, output_dir=None, data_di
                     with tempfile.TemporaryDirectory(prefix=".staging-", dir=directory) as tmp:
                         staged = run(replace(config, output_dir=Path(tmp)), zone, kinds,
                                      mask_path=mask, nlead=nlead, include_open_water=include_open_water,
-                                     workers=workers, chunk_size=chunk_size, output_format=output_format)
+                                     workers=workers, chunk_size=chunk_size, output_format=output_format,
+                                     regional_only=regional_only)
                         validate_outputs(staged)
                         paths = [directory/p.name for p in staged]
                         if not overwrite and any(p.exists() for p in paths):

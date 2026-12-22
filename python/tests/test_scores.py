@@ -29,6 +29,17 @@ class TestScores(unittest.TestCase):
         self.assertEqual(totals.hit_ice[:, 0].tolist(), [1, 0])
         self.assertEqual(totals.miss[:, 0].tolist(), [0, 1])
 
+    def test_compact_counters_widen_without_losing_values(self):
+        t = Totals.zeros((2, 1), count_dtype=np.int32)
+        t.count[0, 0] = np.iinfo(np.int32).max
+        t.hit_ice[0, 0] = t.count[0, 0]
+        t.widen_counts()
+        t.accumulate(0, np.array([0]), np.array([.5]), np.array([.6]), .2)
+        self.assertEqual(t.count.dtype, np.int64)
+        self.assertEqual(t.count[0, 0], 2147483648)
+        self.assertEqual(t.hit_ice[0, 0], 2147483648)
+        self.assertEqual(t.lead(0).metrics()["PCT"][0], 1)
+
     def test_weighted_reduction_and_zero_error(self):
         t = Totals.zeros((1, 2))
         t.accumulate(0, np.array([0, 0, 0, 1, -1]),

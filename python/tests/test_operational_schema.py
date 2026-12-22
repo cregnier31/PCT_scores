@@ -123,6 +123,26 @@ class OperationalSchema(unittest.TestCase):
             for name,val in values.items():
                 np.testing.assert_allclose(read(ds.variables[name]),val,equal_nan=True)
 
+    def test_compact_map_land_and_regional_output(self):
+        with netcdf_file(self.mask, "a", mmap=False) as ds:
+            ds.variables["mask"][0, 1:3, 1] = 0
+        paths = run(self.config, "ARC", ("fcst", "pers"), chunk_size=2)
+        saved = {}
+        for path in paths:
+            with open_input(path) as ds:
+                saved[path.name] = {k: read(v) for k, v in ds.variables.items()
+                                    if k.endswith("_timeserie")}
+                m = read(ds.variables["sum"])
+                pct = read(ds.variables["PCT"])
+                self.assertTrue(np.all(m[..., 1:3, 1] == 0))
+                self.assertTrue(np.isnan(pct[..., 1:3, 1]).all())
+        cfg = RunConfig([self.file], "GLO12V4", self.root, self.root/"regional", .2,.15,10)
+        for path in run(cfg, "ARC", ("fcst", "pers"), regional_only=True, chunk_size=3):
+            with open_input(path) as ds:
+                self.assertNotIn("longitude", ds.variables)
+                for k, v in saved[path.name].items():
+                    np.testing.assert_allclose(read(ds.variables[k]), v, equal_nan=True)
+
     def test_differing_lead_offsets_are_rejected(self):
         other = self.root/"other.nc"
         class4_file(other,lead_offset=12)

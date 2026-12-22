@@ -33,13 +33,22 @@ class Totals:
     hit_water: np.ndarray
 
     @classmethod
-    def zeros(cls, shape):
+    def zeros(cls, shape, *, count_dtype=np.int64):
         return cls(
-            np.zeros(shape, np.int64),
+            np.zeros(shape, count_dtype),
             np.zeros(shape, np.float64),
             np.zeros(shape, np.float64),
-            *(np.zeros(shape, np.int64) for _ in range(4)),
+            *(np.zeros(shape, count_dtype) for _ in range(4)),
         )
+
+    def widen_counts(self):
+        """Promote compact counters before an input could overflow int32."""
+        for name in ("count", "hit_ice", "miss", "false_alarm", "hit_water"):
+            setattr(self, name, getattr(self, name).astype(np.int64, copy=False))
+
+    def lead(self, index):
+        """One lead, as views of existing accumulators."""
+        return Totals(*(getattr(self, name)[index] for name in self.__dataclass_fields__))
 
     def add(self, other):
         for name in self.__dataclass_fields__:

@@ -57,6 +57,13 @@ def open_input(path):
         ds = _netcdf4_dataset()(path, "r")
     LOG.debug("Opened %s using %s", path, backend)
     try:
+        if backend == "netCDF4":
+            # The native library can keep a large cache per chunked variable.
+            # Bound read caches; contiguous variables don't need a chunk cache.
+            for variable in ds.variables.values():
+                if isinstance(variable.chunking(), (tuple, list)):
+                    variable.set_var_chunk_cache(size=4 * 1024**2)
+            variable = None
         yield ds
     finally:
         LOG.debug("Closing input %s using %s", path, backend)
@@ -112,7 +119,12 @@ def read(variable, key=slice(None)):
     if high is not None:
         missing |= (a > high)
     a[missing] = np.nan
-    a = a * float(attr(variable, "scale_factor", 1)) + float(attr(variable, "add_offset", 0))
+    scale = float(attr(variable, "scale_factor", 1))
+    offset = float(attr(variable, "add_offset", 0))
+    if scale != 1:
+        a *= scale
+    if offset != 0:
+        a += offset
     return a
 
 

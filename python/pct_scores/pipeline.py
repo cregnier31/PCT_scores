@@ -100,16 +100,40 @@ def lead_fields(out, axis):
             v.standard_name = "forecast_period"
 
 
+def create_metric(out, name, dims, *, timeseries=False, axis=None):
+    key = name + ("_timeserie" if timeseries else "")
+    v = out.create(key, dims, dtype="f8" if name in COUNT_FIELDS else "f4",
+                   units="1", description=DESCRIPTIONS[name])
+    coords = ["latitude", "longitude"] if "y" in dims and "x" in dims else []
+    if "z" in dims and axis is not None and axis.values is not None:
+        coords.insert(0, "leadtime")
+    if coords:
+        v.coordinates = " ".join(coords)
+    return v
+
+
 def metric_fields(out, metrics, dims, *, timeseries=False, axis=None):
     for name, value in metrics.items():
-        key = name + ("_timeserie" if timeseries else "")
-        v = out.put(key, dims, value, dtype="f8" if name in COUNT_FIELDS else "f4",
-                    units="1", description=DESCRIPTIONS[name])
-        coords = ["latitude", "longitude"] if "y" in dims and "x" in dims else []
-        if "z" in dims and axis is not None and axis.values is not None:
-            coords.insert(0, "leadtime")
-        if coords:
-            v.coordinates = " ".join(coords)
+        v = create_metric(out, name, dims, timeseries=timeseries, axis=axis)
+        out.write(v, value)
+
+
+def expand_map(values, grid, wet_indices, *, fill):
+    """Expand only one lead to the full output grid (land remains zero/NaN)."""
+    full = np.full(grid.size, fill, dtype=values.dtype)
+    full[wet_indices] = values
+    return full.reshape(grid.shape)
+
+
+def write_maps(out, totals, grid, wet_indices, *, best=False, axis=None):
+    """Write maps one forecast lead at a time rather than making 3-D metric copies."""
+    dims = ("y", "x") if best else ("z", "y", "x")
+    variables = {name: create_metric(out, name, dims, axis=axis) for name in DESCRIPTIONS}
+    for lead in range(totals.count.shape[0]):
+        metrics = totals.lead(lead).metrics()
+        for name, value in metrics.items():
+            full = expand_map(value, grid, wet_indices, fill=0 if name in COUNT_FIELDS else np.nan)
+            out.write(variables[name], full, slice(None) if best else lead)
 
 
 def time_field(out, times, validity):
@@ -123,43 +147,47 @@ def time_field(out, times, validity):
 
 
 def write_leadtime(path, data, grid, totals, daily, times, validity, attributes, overwrite,
-                   *, best=False, axis=None, output_format="classic"):
+                   *, best=False, axis=None, output_format="classic",
+                   wet_indices=None, regional_only=False):
     ny, nx = grid.shape
     nlead = totals.count.shape[0]
-    dims = {"y": ny, "x": nx, "time": len(times)}
+    dims = {"time": len(times)}
+    if not regional_only:
+        dims.update({"y": ny, "x": nx})
     if not best:
         dims["z"] = nlead
+    if wet_indices is None:
+        wet_indices = np.arange(grid.size)
     with output_file(path, dims, attributes, overwrite, output_format=output_format) as out:
-        grid_fields(out, data, grid)
+        if not regional_only:
+            grid_fields(out, data, grid)
+            write_maps(out, totals, grid, wet_indices, best=best, axis=axis)
         time_field(out, times, validity)
-        metrics = totals.metrics()
-        metric_fields(out, {name: (value[0].reshape(grid.shape) if best else
-                                   value.reshape(nlead, ny, nx))
-                            for name, value in metrics.items()},
-                      ("y", "x") if best else ("z", "y", "x"), axis=axis)
         # Domain averages are computed from raw paired samples, not from an
         # unweighted average of per-cell ratios.
         series = {key: np.stack([record[key] for record in daily], axis=1)
-                  for key in metrics}
+                  for key in DESCRIPTIONS}
         metric_fields(out, {key: value[0] if best else value for key, value in series.items()},
                       ("time",) if best else ("z", "time"), timeseries=True, axis=axis)
-        if best:
-            out.put("box", ("y", "x"),
-                    np.where(totals.count[0].reshape(grid.shape) > 0, grid.canvas, 0),
+        if best and not regional_only:
+            count = expand_map(totals.count[0], grid, wet_indices, fill=0)
+            out.put("box", ("y", "x"), np.where(count > 0, grid.canvas, 0),
                     dtype="i4", fill=False)
             out.put("indice", ("y", "x"), np.arange(1, grid.size+1).reshape(grid.shape),
                     dtype="i4", fill=False)
-        else:
+        elif not best:
             lead_fields(out, axis)
 
 
-def write_legacy_map(path, data, grid, totals, attributes, overwrite, axis, *, output_format="classic"):
+def write_legacy_map(path, data, grid, totals, attributes, overwrite, axis, *,
+                     output_format="classic", wet_indices=None):
     nlead = totals.count.shape[0]
+    if wet_indices is None:
+        wet_indices = np.arange(grid.size)
     with output_file(path, {"z": nlead, "y": grid.ny, "x": grid.nx},
                      attributes, overwrite, output_format=output_format) as out:
         grid_fields(out, data, grid, with_canvas=True)
-        metric_fields(out, {key: value.reshape(nlead, *grid.shape)
-                            for key, value in totals.metrics().items()}, ("z", "y", "x"), axis=axis)
+        write_maps(out, totals, grid, wet_indices, axis=axis)
         lead_fields(out, axis)
 
 
@@ -223,9 +251,11 @@ def _check_targets(paths, overwrite):
 
 
 def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
-        nlead=None, include_open_water=False, workers=1, overwrite=False, chunk_size=250_000,
-        output_format=None):
+        nlead=None, include_open_water=False, workers=1, overwrite=False, chunk_size=50_000,
+        output_format=None, regional_only=False):
     """Process daily CLASS4 data once, preserving independent lead statistics."""
+    if regional_only and mode != "leadtime":
+        raise ValueError("--regional-only is only available in leadtime mode")
     if chunk_size < 1:
         raise ValueError("chunk_size must be positive")
     if zone not in LATITUDE_LIMITS or mode not in ("leadtime", "legacy-map", "legacy-daily"):
@@ -241,6 +271,11 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
     data = load_grid(mask_path)
     LOG.info("Grid mask closed")
     grid = PolarGrid(data.longitude, data.latitude, data.mask, workers=workers)
+    wet_indices = np.flatnonzero(grid.wet.ravel())
+    # Legacy daily arrays retain their original full-grid indexing.
+    # Monthly accumulators store only wet cells, or just a regional bin.
+    compact = mode != "legacy-daily"
+    accumulator_size = 1 if regional_only else (len(wet_indices) if compact else grid.size)
     threshold = config.selection_threshold if mode == "legacy-map" else config.threshold
     include_water = include_open_water or mode == "legacy-map"
     attributes = {
@@ -257,7 +292,12 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
     outdir = Path(config.output_dir)
     output_format = resolve_output_format(output_format, mode=mode)
     probe_output(outdir, output_format)
+    if regional_only:
+        attributes["spatial_output"] = "regional time series only (no gridded maps)"
+    LOG.info("Memory settings: %d profiles/block; %d accumulator cells (grid: %d)",
+             chunk_size, accumulator_size, grid.size)
     times, validity, labels = [], [], []
+    profile_budget = 0
     counts, axes = None, {}
     totals, series, writers = {}, {}, {}
     paths = []
@@ -270,6 +310,11 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                     times.append(reader.time)
                     validity.append(reader.validity_time)
                     labels.append(reader.label_time)
+                    profile_budget += reader.nobs
+                    # A cell's count per lead cannot exceed all profiles read.
+                    # Retain exact counts and promote if the rigorous bound
+                    # exceeds the compact counter capacity.
+                    count_dtype = np.int32 if profile_budget <= np.iinfo(np.int32).max else np.int64
                     actual = {kind: reader.axes[kind].length for kind in kinds}
                     actual["best"] = 1
                     if counts is None:
@@ -291,7 +336,10 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                                     LOG.warning("Configured %d leads but %s has %d; using file dimension",
                                                 config.nlead, kind, actual[kind])
                         if mode != "legacy-daily":
-                            totals = {kind: Totals.zeros((counts[kind], grid.size)) for kind in all_kinds}
+                            totals = {kind: Totals.zeros((counts[kind], accumulator_size), count_dtype=count_dtype)
+                                      for kind in all_kinds}
+                            LOG.info("Monthly accumulator arrays: %.1f MiB",
+                                     sum(a.nbytes for t in totals.values() for a in vars(t).values()) / 1024**2)
                             series = {kind: [] for kind in all_kinds}
                         else:
                             date = config.date or date_label(reader.label_time, legacy_offset=False)[:7].replace("-", "_")
@@ -309,7 +357,10 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                                                  f"{actual[kind]} vs expected {counts[kind]}")
                             if not axes[kind].equivalent(reader.axes[kind].subset(counts[kind])):
                                 raise ValueError(f"Inconsistent leadtime coordinate or units for {kind}")
-                    raw = ({kind: Totals.zeros((counts[kind], grid.size)) for kind in all_kinds}
+                    if count_dtype == np.int64 and totals and totals[all_kinds[0]].count.dtype == np.int32:
+                        for total in totals.values():
+                            total.widen_counts()
+                    raw = ({kind: Totals.zeros((counts[kind], grid.size), count_dtype=count_dtype) for kind in all_kinds}
                            if mode == "legacy-daily" else totals)
                     # In lead-time mode, retain only regional daily sums in
                     # addition to the accumulated monthly maps. This avoids
@@ -325,6 +376,10 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                         if not matched.any():
                             continue
                         cells, indices = cells[matched], indices[matched]
+                        if regional_only:
+                            cells = np.zeros_like(cells)
+                        elif compact:
+                            cells = grid.canvas.ravel()[cells] - 1
                         obs = observations.observation[indices]
                         # Read only one prediction kind at a time, and only
                         # for blocks with at least one collocated observation.
@@ -360,9 +415,10 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
         paths = [outdir / f"{prefix}_{kind}.nc" for kind in all_kinds]
         _check_targets(paths, overwrite)
         for kind, path in zip(all_kinds, paths):
-            write_leadtime(path, data, grid, totals[kind], series[kind], times, np.asarray(validity),
+            write_leadtime(path, data, grid, totals.pop(kind), series.pop(kind), times, np.asarray(validity),
                            {**attributes, "prediction": kind}, overwrite, best=kind == "best",
-                           axis=axes.get(kind), output_format=output_format)
+                           axis=axes.get(kind), output_format=output_format,
+                           wet_indices=wet_indices, regional_only=regional_only)
     else:
         date = config.date
         if not date:
@@ -374,5 +430,6 @@ def run(config, zone, kinds=("fcst",), *, mode="leadtime", mask_path=None,
                  for kind in kinds]
         _check_targets(paths, overwrite)
         for kind, path in zip(kinds, paths):
-            write_legacy_map(path, data, grid, totals[kind], {**attributes, "prediction": kind}, overwrite, axes[kind], output_format=output_format)
+            write_legacy_map(path, data, grid, totals.pop(kind), {**attributes, "prediction": kind}, overwrite,
+                             axes[kind], output_format=output_format, wet_indices=wet_indices)
     return paths

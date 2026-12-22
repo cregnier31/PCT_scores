@@ -86,6 +86,23 @@ class PeriodTests(unittest.TestCase):
         self.assertIn("regional score read/validation failed", rows(result.coverage)[0]["message"])
         self.assertEqual(self.run_range(resume=True).completed, 2)
 
+    def test_regional_only_matches_map_summaries_and_keeps_separate_outputs(self):
+        full = self.run_range()
+        regional = self.run_range(regional_only=True)
+        self.assertNotEqual(full.monthly.parent, regional.monthly.parent)
+        self.assertEqual(full.monthly.read_text(), regional.monthly.read_text())
+        self.assertEqual(full.daily.read_text(), regional.daily.read_text())
+        for path in regional.monthly.parent.glob("*/*.nc"):
+            with netcdf_file(path, "r", mmap=False) as ds:
+                self.assertNotIn("y", ds.dimensions)
+                self.assertNotIn("x", ds.dimensions)
+                self.assertNotIn("PCT", ds.variables)
+                self.assertIn("PCT_timeserie", ds.variables)
+        self.assertEqual(self.run_range(regional_only=True, resume=True).completed, 2)
+        mismatch = self.run_range(regional_only=True, output_dir=full.monthly.parent.parent.parent,
+                                  resume=True, continue_on_error=True)
+        self.assertEqual(mismatch.failed, 2)
+
     def test_resume_and_summary_only(self):
         result = self.run_range()
         original = result.monthly.read_text()

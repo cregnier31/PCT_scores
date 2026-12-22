@@ -41,15 +41,19 @@ class PolarGrid:
         self.canvas[self.wet] = np.arange(1, self.wet.sum() + 1, dtype=np.int32)
 
         # Vertex order follows the original spatial selection (SW, SE, NE, NW).
-        flat = np.arange(self.size).reshape(self.shape)
+        flat = np.arange(self.size, dtype=np.int32 if self.size <= np.iinfo(np.int32).max else np.int64).reshape(self.shape)
         vertices = np.stack((flat[:-1, :-1], flat[:-1, 1:],
                              flat[1:, 1:], flat[1:, :-1]), axis=-1).reshape(-1, 4)
         self.vertices = vertices[coordinate_valid.ravel()[vertices].all(axis=1)]
         if not len(self.vertices):
             raise ValueError("Grid contains no valid quadrilaterals")
         self.xyz = unit_vectors(self.lon.ravel(), self.lat.ravel())
-        vertex_xyz = self.xyz[self.vertices]
-        centres = vertex_xyz.mean(axis=1)
+        # Do not materialize coordinates of all four corners of all cells.
+        centres = np.empty((len(self.vertices), 3), dtype=np.float64)
+        build_chunk = 8192
+        for start in range(0, len(self.vertices), build_chunk):
+            sl = slice(start, start + build_chunk)
+            centres[sl] = self.xyz[self.vertices[sl]].mean(axis=1)
         norm = np.linalg.norm(centres, axis=-1)
         usable = norm > 1e-12
         self.vertices = self.vertices[usable]
@@ -58,8 +62,12 @@ class PolarGrid:
         self.centres = centres[usable] / norm[usable, None]
         self.tree = cKDTree(self.centres)
         # Used for fallback candidate search, not for unbounded extrapolation.
-        self.radius = float(np.max(np.linalg.norm(
-            vertex_xyz[usable] - self.centres[:, None, :], axis=-1))) + 1e-10
+        radius = 0.
+        for start in range(0, len(self.vertices), build_chunk):
+            sl = slice(start, start + build_chunk)
+            radius = max(radius, float(np.max(np.linalg.norm(
+                self.xyz[self.vertices[sl]] - self.centres[sl, None, :], axis=-1))))
+        self.radius = radius + 1e-10
 
     def _contains(self, lon, lat, candidates):
         """Date-line-safe convex cell test in local lon/lat coordinates.
@@ -106,7 +114,7 @@ class PolarGrid:
         distance = np.sum((self.xyz[vertices] - xyz)**2, axis=-1)
         return int(vertices[np.argmin(distance)])
 
-    def locate(self, longitude, latitude, *, chunk_size=16384):
+    def locate(self, longitude, latitude, *, chunk_size=4096):
         """Return flattened cell indices, or -1 outside the usable ocean grid."""
         lon = np.asarray(longitude, dtype=np.float64)
         lat = np.asarray(latitude, dtype=np.float64)
